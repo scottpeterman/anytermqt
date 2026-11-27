@@ -34,6 +34,8 @@
 #endif
 #include <windows.h>
 
+#include <QDir>
+#include <QFileInfo>
 #include <QMetaObject>
 #include <QPointer>
 #include <QWinEventNotifier>
@@ -291,7 +293,20 @@ public:
 private:
     bool spawn(const QString &program, const QStringList &args,
                const QStringList &env) {
-        QString command = quote_arg(program);
+        // Native separators first. Qt hands out C:/Windows/System32/cmd.exe,
+        // and cmd.exe scans its whole command line, its own path included,
+        // for switches: "/cmd.exe" reads as /c md.exe, so cmd makes a folder
+        // called .exe and exits 0 without ever showing a prompt.
+        //
+        // Belt and braces: CreateProcess is told the full path separately, and
+        // the command line starts with the bare file name, which is what a
+        // shell typed at a prompt sees and what Windows Terminal passes. No
+        // path form can leak into a child's own switch parsing that way.
+        // A bare name ("cmd") keeps CreateProcess's own PATH search, which
+        // lpApplicationName would turn off.
+        const QString native = QDir::toNativeSeparators(program);
+        const bool absolute = QFileInfo(native).isAbsolute();
+        QString command = quote_arg(absolute ? QFileInfo(native).fileName() : native);
         for (const QString &arg : args) {
             command += QLatin1Char(' ') + quote_arg(arg);
         }
@@ -324,7 +339,9 @@ private:
         std::vector<wchar_t> environment = build_environment(env);
 
         PROCESS_INFORMATION info{};
-        ok = CreateProcessW(nullptr, command_line.data(), nullptr, nullptr, FALSE,
+        const std::wstring application = native.toStdWString();
+        ok = CreateProcessW(absolute ? application.c_str() : nullptr,
+                            command_line.data(), nullptr, nullptr, FALSE,
                             EXTENDED_STARTUPINFO_PRESENT | CREATE_UNICODE_ENVIRONMENT,
                             environment.data(), nullptr, &startup.StartupInfo,
                             &info);
