@@ -14,6 +14,13 @@ add_executable(qtpyte_selection_tests test_selection.cpp)
 target_link_libraries(qtpyte_selection_tests PRIVATE qtpyte_core Qt6::Test Qt6::Widgets)
 add_test(NAME qtpyte_selection_tests COMMAND qtpyte_selection_tests)
 
+# The VtBackend contract: the same assertions against whichever emulator this
+# build was configured with, so swapping QTPYTE_VT_BACKEND cannot quietly
+# change what the widget does.
+add_executable(qtpyte_backend_tests test_backend.cpp)
+target_link_libraries(qtpyte_backend_tests PRIVATE qtpyte_core Qt6::Test Qt6::Widgets)
+add_test(NAME qtpyte_backend_tests COMMAND qtpyte_backend_tests)
+
 # No display in CI, and none needed: the widget renders to an offscreen
 # surface and the tests read pixels and text back from it.
 #
@@ -23,5 +30,5 @@ add_test(NAME qtpyte_selection_tests COMMAND qtpyte_selection_tests)
 # ConPTY child's output lands and fails two of the pty tests for reasons that
 # have nothing to do with the library. Run the binaries directly -- or use
 # scripts\build-cpp.bat, which does.
-set_tests_properties(qtpyte_tests qtpyte_selection_tests PROPERTIES
+set_tests_properties(qtpyte_tests qtpyte_selection_tests qtpyte_backend_tests PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen")

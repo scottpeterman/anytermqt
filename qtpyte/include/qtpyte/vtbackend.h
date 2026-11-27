@@ -58,6 +58,12 @@ public:
 
     virtual void feed(const char *data, std::size_t len) = 0;
     virtual void resize(int cols, int rows) = 0;
+    // The pixel size of one cell, for cores that answer pixel-geometry
+    // queries (XTWINOPS 14t/16t) themselves. Optional: pyte does not.
+    virtual void setCellPixelSize(int width, int height) {
+        (void)width;
+        (void)height;
+    }
     virtual int cols() const = 0;
     virtual int rows() const = 0;
 

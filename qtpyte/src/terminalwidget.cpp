@@ -69,6 +69,7 @@ void TerminalWidget::applyFontMetrics() {
     cell_w_ = std::max(1, qRound(advance));
     cell_h_ = std::max(1, qRound(fm.lineSpacing()));
     baseline_ = qRound(fm.ascent());
+    vt_->setCellPixelSize(cell_w_, cell_h_);
 
     // A monospace font's natural advance is almost never a whole number of
     // pixels -- at 12pt a common one is 9.625 -- and the grid has to be

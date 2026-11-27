@@ -49,10 +49,20 @@ endif()
 # The terminal emulator under the widget. One is compiled in; the widget talks
 # to it only through qtpyte::VtBackend (include/qtpyte/vtbackend.h), so the
 # choice changes nothing above that header.
-set(QTPYTE_VT_BACKEND "pyte" CACHE STRING "Terminal emulator backend: pyte")
-set_property(CACHE QTPYTE_VT_BACKEND PROPERTY STRINGS pyte)
+#
+# ghostty: libghostty-vt 1.x, found through the CMake package its install
+# provides -- point CMAKE_PREFIX_PATH (or ghostty-vt_DIR) at the --prefix it
+# was built with: zig build -Demit-lib-vt --prefix <dir>. It is a shared
+# library, so a deployed application has to ship it beside the executable.
+set(QTPYTE_VT_BACKEND "pyte" CACHE STRING "Terminal emulator backend: pyte or ghostty")
+set_property(CACHE QTPYTE_VT_BACKEND PROPERTY STRINGS pyte ghostty)
+set(QTPYTE_VT_LIBS "")
 if(QTPYTE_VT_BACKEND STREQUAL "pyte")
     set(QTPYTE_VT_SOURCES src/vtbackend_pyte.cpp)
+elseif(QTPYTE_VT_BACKEND STREQUAL "ghostty")
+    find_package(ghostty-vt 1.0 CONFIG REQUIRED)
+    set(QTPYTE_VT_SOURCES src/vtbackend_ghostty.cpp)
+    set(QTPYTE_VT_LIBS ghostty-vt::ghostty-vt)
 else()
     message(FATAL_ERROR "QTPYTE_VT_BACKEND=${QTPYTE_VT_BACKEND}: unknown backend")
 endif()
@@ -80,6 +90,7 @@ add_library(qtpyte::core ALIAS qtpyte_core)
 
 target_include_directories(qtpyte_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
 target_link_libraries(qtpyte_core PUBLIC Qt6::Widgets pyte::core)
+target_link_libraries(qtpyte_core PRIVATE ${QTPYTE_VT_LIBS})
 
 # forkpty lives in libutil on Linux; it is in libc on macOS and BSD.
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
