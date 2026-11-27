@@ -26,8 +26,7 @@ constexpr int kModeBracketedPaste = 2004;
 
 TerminalWidget::TerminalWidget(QWidget *parent)
     : QAbstractScrollArea(parent),
-      screen_(80, 24, 5000),
-      stream_(screen_) {
+      vt_(createVtBackend(80, 24, 5000)) {
     setFocusPolicy(Qt::StrongFocus);
     viewport()->setAutoFillBackground(false);
     setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
@@ -37,10 +36,10 @@ TerminalWidget::TerminalWidget(QWidget *parent)
     // Replies to Device Status Report and friends go back out the same way
     // keystrokes do. Without this the queries are still parsed, they just go
     // unanswered -- and some applications sit waiting for the answer.
-    stream_.set_responder([this](const std::string &reply) {
+    vt_->setResponder([this](const std::string &reply) {
         Q_EMIT dataReady(QByteArray(reply.data(), static_cast<int>(reply.size())));
     });
-    stream_.set_mode_handler([this](int mode, bool set, bool private_mode) {
+    vt_->setModeHandler([this](int mode, bool set, bool private_mode) {
         handleMode(mode, set, private_mode);
     });
 
@@ -107,7 +106,7 @@ void TerminalWidget::updateGeometryForSize() {
     }
     cols_ = cols;
     rows_ = rows;
-    screen_.resize(cols_, rows_);
+    vt_->resize(cols_, rows_);
     // Both halves, in this order: the emulator needs the new shape to lay out
     // what it already holds, and whatever is producing the bytes needs it to
     // redraw. An application that does not repaint after a window resize is
@@ -139,7 +138,7 @@ void TerminalWidget::feed(const QByteArray &data) {
     if (data.isEmpty()) {
         return;
     }
-    stream_.feed(data.constData(), static_cast<std::size_t>(data.size()));
+    vt_->feed(data.constData(), static_cast<std::size_t>(data.size()));
     syncScrollBar();
     viewport()->update();
 }
@@ -183,12 +182,12 @@ void TerminalWidget::keyPressEvent(QKeyEvent *event) {
     if (event->modifiers() & Qt::ShiftModifier) {
         switch (event->key()) {
             case Qt::Key_PageUp:
-                screen_.scroll_history_up(rows_ / 2);
+                vt_->scrollHistoryUp(rows_ / 2);
                 syncScrollBar();
                 viewport()->update();
                 return;
             case Qt::Key_PageDown:
-                screen_.scroll_history_down(rows_ / 2);
+                vt_->scrollHistoryDown(rows_ / 2);
                 syncScrollBar();
                 viewport()->update();
                 return;
@@ -209,8 +208,8 @@ void TerminalWidget::keyPressEvent(QKeyEvent *event) {
     // Typing returns to the live screen, matching what the emulator does on
     // output: a keystroke you cannot see the result of is worse than losing
     // your place in the scrollback.
-    if (screen_.viewing_history()) {
-        screen_.scroll_history_to_bottom();
+    if (vt_->viewingHistory()) {
+        vt_->scrollHistoryToBottom();
         syncScrollBar();
     }
 
@@ -233,7 +232,7 @@ void TerminalWidget::focusOutEvent(QFocusEvent *event) {
 
 void TerminalWidget::syncScrollBar() {
     QScrollBar *bar = verticalScrollBar();
-    const int history = screen_.history_size();
+    const int history = vt_->historySize();
     // Blocked: setValue would otherwise re-enter scrollContentsBy and set the
     // history position we are in the middle of reading.
     const QSignalBlocker blocker(bar);
@@ -242,14 +241,14 @@ void TerminalWidget::syncScrollBar() {
     bar->setSingleStep(1);
     // The bar counts down from the top of history; the emulator counts up
     // from the live screen. Bottom is live, which is where a terminal sits.
-    bar->setValue(history - screen_.history_position());
+    bar->setValue(history - vt_->historyPosition());
 }
 
 void TerminalWidget::scrollContentsBy(int dx, int dy) {
     Q_UNUSED(dx);
     Q_UNUSED(dy);
     const QScrollBar *bar = verticalScrollBar();
-    screen_.scroll_history_to(bar->maximum() - bar->value());
+    vt_->scrollHistoryTo(bar->maximum() - bar->value());
     viewport()->update();
 }
 
@@ -272,13 +271,13 @@ void TerminalWidget::paintEvent(QPaintEvent *event) {
     paintSelection(painter, first, last);
     paintCursor(painter);
 
-    screen_.clear_dirty();
+    vt_->clearDirty();
 }
 
 void TerminalWidget::paintRow(QPainter &painter, int y) {
     int x = 0;
     while (x < cols_) {
-        const pyte::Cell &first = screen_.at(x, y);
+        const pyte::Cell first = vt_->cellAt(x, y);
         if (first.wide_continuation) {
             ++x;  // painted by its left half
             continue;
@@ -292,7 +291,7 @@ void TerminalWidget::paintRow(QPainter &painter, int y) {
         const int run_start = x;
         int span = 0;
         while (x < cols_) {
-            const pyte::Cell &cell = screen_.at(x, y);
+            const pyte::Cell cell = vt_->cellAt(x, y);
             if (cell.wide_continuation) {
                 ++x;
                 ++span;
@@ -383,17 +382,17 @@ void TerminalWidget::drawRun(QPainter &painter, const QString &text, int x,
 void TerminalWidget::paintCursor(QPainter &painter) {
     // No cursor while scrolled back: it marks where the next character lands,
     // and while looking at history that is not on screen.
-    if (!cursor_visible_ || screen_.viewing_history()) {
+    if (!cursor_visible_ || vt_->viewingHistory()) {
         return;
     }
-    const int cx = screen_.cursor_x();
-    const int cy = screen_.cursor_y();
+    const int cx = vt_->cursorX();
+    const int cy = vt_->cursorY();
     if (cx < 0 || cx >= cols_ || cy < 0 || cy >= rows_) {
         return;
     }
 
-    const pyte::Cell &cell = screen_.at(cx, cy);
-    const int span = (cx + 1 < cols_ && screen_.at(cx + 1, cy).wide_continuation) ? 2 : 1;
+    const pyte::Cell cell = vt_->cellAt(cx, cy);
+    const int span = (cx + 1 < cols_ && vt_->cellAt(cx + 1, cy).wide_continuation) ? 2 : 1;
     const QRect rect = cellRect(cx, cy, span);
 
     if (!hasFocus()) {
@@ -419,18 +418,18 @@ void TerminalWidget::paintCursor(QPainter &painter) {
 QString TerminalWidget::screenText() const {
     QStringList lines;
     for (int y = 0; y < rows_; ++y) {
-        lines << QString::fromStdString(screen_.line_text(y));
+        lines << QString::fromStdString(vt_->viewLineText(y));
     }
     return lines.join(QLatin1Char('\n'));
 }
 
 QString TerminalWidget::sessionText() const {
     QStringList lines;
-    for (const std::string &line : screen_.history_lines()) {
+    for (const std::string &line : vt_->historyLines()) {
         lines << QString::fromStdString(line);
     }
     for (int y = 0; y < rows_; ++y) {
-        lines << QString::fromStdString(screen_.line_text(y));
+        lines << QString::fromStdString(vt_->viewLineText(y));
     }
     return lines.join(QLatin1Char('\n'));
 }

@@ -46,12 +46,25 @@ else()
     set(QTPYTE_PLATFORM_SOURCES src/pty_posix.cpp src/ptysession_posix.cpp)
 endif()
 
+# The terminal emulator under the widget. One is compiled in; the widget talks
+# to it only through qtpyte::VtBackend (include/qtpyte/vtbackend.h), so the
+# choice changes nothing above that header.
+set(QTPYTE_VT_BACKEND "pyte" CACHE STRING "Terminal emulator backend: pyte")
+set_property(CACHE QTPYTE_VT_BACKEND PROPERTY STRINGS pyte)
+if(QTPYTE_VT_BACKEND STREQUAL "pyte")
+    set(QTPYTE_VT_SOURCES src/vtbackend_pyte.cpp)
+else()
+    message(FATAL_ERROR "QTPYTE_VT_BACKEND=${QTPYTE_VT_BACKEND}: unknown backend")
+endif()
+message(STATUS "qtpyte: VT backend ${QTPYTE_VT_BACKEND}")
+
 add_library(qtpyte_core
     src/keymap.cpp
     src/palette.cpp
     src/ptysession.cpp
     src/selection.cpp
     src/terminalwidget.cpp
+    ${QTPYTE_VT_SOURCES}
     ${QTPYTE_PLATFORM_SOURCES}
     # Headers are listed so AUTOMOC sees them: it looks for a same-named
     # header beside each source, and these live under include/.
@@ -61,6 +74,7 @@ add_library(qtpyte_core
     include/qtpyte/ptysession.h
     include/qtpyte/selection.h
     include/qtpyte/terminalwidget.h
+    include/qtpyte/vtbackend.h
 )
 add_library(qtpyte::core ALIAS qtpyte_core)
 

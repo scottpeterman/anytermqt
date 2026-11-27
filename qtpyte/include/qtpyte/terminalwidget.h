@@ -13,8 +13,7 @@
 #include <string>
 #include <vector>
 
-#include "pyte/screen.h"
-#include "pyte/stream.h"
+#include "qtpyte/vtbackend.h"
 #include "qtpyte/keymap.h"
 #include "qtpyte/palette.h"
 #include "qtpyte/selection.h"
@@ -24,8 +23,8 @@ class QMouseEvent;
 
 namespace qtpyte {
 
-// A terminal widget: bytes on one side, a pyte::Screen in the middle, a grid
-// of glyphs on the other.
+// A terminal widget: bytes on one side, an emulator in the middle (see
+// qtpyte::VtBackend -- pyte by default), a grid of glyphs on the other.
 //
 // The widget owns no pty, no shell, no SSH client and no serial port. It owns
 // a screen. Bytes arrive through feed() and leave through dataReady(), and
@@ -136,20 +135,24 @@ public:
     // grid rather than near it.
     int cellWidth() const { return cell_w_; }
     int cellHeight() const { return cell_h_; }
-    int scrollbackSize() const { return screen_.history_size(); }
-    void setScrollbackSize(int lines) { screen_.set_max_scrollback(lines); }
+    int scrollbackSize() const { return vt_->historySize(); }
+    void setScrollbackSize(int lines) { vt_->setMaxScrollback(lines); }
 
     // The limit itself, as opposed to how much is currently held. A setter
     // with no getter cannot be asserted by a host, which is the whole reason
     // this is here.
-    int scrollbackLimit() const { return screen_.max_scrollback(); }
+    int scrollbackLimit() const { return vt_->maxScrollback(); }
 
     // True while a full-screen application has switched to the alternate
     // screen -- vi, htop, a pager. A host that synthesises input on a timer
     // (anti-idle, keepalive-by-keystroke) has to know: bytes that are a no-op
     // at a shell prompt are not one in an editor, where a backspace deletes a
     // character and any key at a pager prompt advances or aborts the output.
-    bool alternateScreen() const { return screen_.alternate_screen(); }
+    bool alternateScreen() const { return vt_->alternateScreen(); }
+
+    // The emulator this build was configured with ("pyte", ...). For an
+    // About box or a bug report: which core parsed the bytes matters.
+    QString backendName() const { return QString::fromLatin1(vt_->name()); }
 
     // Everything on screen plus retained history, as text. This is what a
     // "save session" action wants; it is not a substitute for selection.
@@ -224,8 +227,8 @@ private:
     // application expects.
     bool mouseReportingActive() const;
 
-    pyte::Screen screen_;
-    pyte::Stream stream_;
+    // Owns the emulator. Never null; created in the constructor.
+    std::unique_ptr<VtBackend> vt_;
 
     Palette palette_;
     QFont font_;

@@ -70,19 +70,19 @@ void TerminalWidget::pointToCell(const QPoint &pos, int &line, int &col) const {
     // character on a row can never be included.
     col = std::clamp(pos.x() / cell_w_, 0, cols_);
 
-    line = screen_.view_top() + row;
+    line = vt_->viewTop() + row;
 }
 
 // --- state -----------------------------------------------------------------
 
-int TerminalWidget::viewTopLine() const { return screen_.view_top(); }
+int TerminalWidget::viewTopLine() const { return vt_->viewTop(); }
 
-int TerminalWidget::firstLine() const { return screen_.first_line(); }
+int TerminalWidget::firstLine() const { return vt_->firstLine(); }
 
-int TerminalWidget::endLine() const { return screen_.end_line(); }
+int TerminalWidget::endLine() const { return vt_->endLine(); }
 
 QString TerminalWidget::lineAt(int line) const {
-    return QString::fromStdString(screen_.line_at(line));
+    return QString::fromStdString(vt_->lineAt(line));
 }
 
 bool TerminalWidget::hasSelection() const {
@@ -100,7 +100,7 @@ QString TerminalWidget::selectedText() const {
     selection_.normalized(startLine, startCol, endLine, endCol);
 
     const std::string text =
-        screen_.text_in_range(startLine, startCol, endLine, endCol);
+        vt_->textInRange(startLine, startCol, endLine, endCol);
     return QString::fromStdString(text);
 }
 
@@ -161,7 +161,7 @@ void TerminalWidget::paintSelection(QPainter &painter, int first, int last) {
         return;
     }
 
-    const int top = screen_.view_top();
+    const int top = vt_->viewTop();
     for (int y = first; y <= last; ++y) {
         int from = 0;
         int to = 0;
@@ -184,7 +184,7 @@ void TerminalWidget::paintSelection(QPainter &painter, int first, int last) {
 // --- word and line ---------------------------------------------------------
 
 void TerminalWidget::selectWordAt(int line, int col) {
-    const int row = line - screen_.view_top();
+    const int row = line - vt_->viewTop();
     if (row < 0 || row >= rows_ || col < 0 || col >= cols_) {
         return;
     }
@@ -193,7 +193,7 @@ void TerminalWidget::selectWordAt(int line, int col) {
     // what a click gives, and a double-width glyph would put the two out of
     // step anywhere text is indexed instead.
     const auto charAt = [this, row](int x) {
-        const pyte::Cell &cell = screen_.at(x, row);
+        const pyte::Cell cell = vt_->cellAt(x, row);
         return cell.wide_continuation ? U' ' : cell.ch;
     };
 
