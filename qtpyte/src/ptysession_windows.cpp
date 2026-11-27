@@ -35,6 +35,7 @@
 #include <windows.h>
 
 #include <QDir>
+#include <QElapsedTimer>
 #include <QFileInfo>
 #include <QMetaObject>
 #include <QPointer>
@@ -186,6 +187,27 @@ std::vector<wchar_t> build_environment(const QStringList &extra) {
     return block;
 }
 
+// QTPYTE_PTY_DEBUG=1 writes what was spawned, and how it ended, into the
+// terminal itself, dim, so a shell that dies before drawing a prompt still
+// leaves something to read.
+bool pty_debug() { return qEnvironmentVariableIntValue("QTPYTE_PTY_DEBUG") != 0; }
+
+QString handle_text(DWORD which) {
+    const HANDLE h = GetStdHandle(which);
+    if (h == nullptr) return QStringLiteral("null");
+    if (h == INVALID_HANDLE_VALUE) return QStringLiteral("invalid");
+    QString type;
+    switch (GetFileType(h)) {
+        case FILE_TYPE_CHAR: type = QStringLiteral("char"); break;
+        case FILE_TYPE_PIPE: type = QStringLiteral("pipe"); break;
+        case FILE_TYPE_DISK: type = QStringLiteral("disk"); break;
+        default:             type = QStringLiteral("unknown"); break;
+    }
+    return QStringLiteral("0x%1/%2")
+        .arg(reinterpret_cast<quintptr>(h), 0, 16)
+        .arg(type);
+}
+
 class WinPtySession : public PtySession {
 public:
     explicit WinPtySession(QObject *parent) : PtySession(parent) {}
@@ -241,6 +263,23 @@ public:
             return false;
         }
 
+        if (pty_debug()) {
+            debugLine(QStringLiteral("[pty] app     %1").arg(debug_app_));
+            debugLine(QStringLiteral("[pty] cmdline %1").arg(debug_cmdline_));
+            debugLine(QStringLiteral("[pty] cwd     %1  pid %2  size %3x%4")
+                          .arg(QDir::currentPath())
+                          .arg(GetProcessId(process_))
+                          .arg(cols)
+                          .arg(rows));
+            debugLine(QStringLiteral("[pty] parent stdio in %1 out %2 err %3")
+                          .arg(handle_text(STD_INPUT_HANDLE),
+                               handle_text(STD_OUTPUT_HANDLE),
+                               handle_text(STD_ERROR_HANDLE)));
+            debugLine(QStringLiteral("[pty] env     %1 vars, ComSpec=%2")
+                          .arg(debug_env_count_)
+                          .arg(qEnvironmentVariable("ComSpec")));
+        }
+        started_.start();
         startReader();
         watchForExit();
         return true;
@@ -310,6 +349,8 @@ private:
         for (const QString &arg : args) {
             command += QLatin1Char(' ') + quote_arg(arg);
         }
+        debug_app_ = absolute ? native : QStringLiteral("(PATH search)");
+        debug_cmdline_ = command;
         std::wstring command_line = command.toStdWString();
         command_line.push_back(L'\0');  // CreateProcessW may write to this
 
@@ -348,6 +389,8 @@ private:
         startup.StartupInfo.hStdError = INVALID_HANDLE_VALUE;
 
         std::vector<wchar_t> environment = build_environment(env);
+        debug_env_count_ = static_cast<int>(
+            std::count(environment.begin(), environment.end(), L'\0')) - 1;
 
         PROCESS_INFORMATION info{};
         const std::wstring application = native.toStdWString();
@@ -373,7 +416,8 @@ private:
         HANDLE source = out_read_;
         QPointer<WinPtySession> self(this);
         std::atomic<bool> *stopping = &stopping_;
-        reader_ = std::thread([source, self, stopping] {
+        std::atomic<qint64> *bytes = &bytes_read_;
+        reader_ = std::thread([source, self, stopping, bytes] {
             std::vector<char> buffer(kReadChunk);
             for (;;) {
                 DWORD read = 0;
@@ -384,6 +428,7 @@ private:
                 if (stopping->load()) {
                     return;
                 }
+                bytes->fetch_add(read);
                 QByteArray chunk(buffer.data(), static_cast<int>(read));
                 // Hop to the session's thread. Qt discards queued calls whose
                 // context object has been destroyed, so a session that goes
@@ -420,6 +465,16 @@ private:
         if (process_ && !GetExitCodeProcess(process_, &code)) {
             code = 0;
         }
+        if (pty_debug()) {
+            // Direct, not queued: whoever handles finished may delete this
+            // session, and a queued line would go with it.
+            Q_EMIT dataReceived(QByteArrayLiteral("\x1b[2m") + QStringLiteral("[pty] exit    code %1 (0x%2) after %3 ms, %4 bytes read")
+                          .arg(static_cast<int>(code))
+                          .arg(static_cast<quint32>(code), 8, 16, QLatin1Char('0'))
+                          .arg(started_.isValid() ? started_.elapsed() : -1)
+                          .arg(bytes_read_.load())
+                                    .toUtf8() + QByteArrayLiteral("\x1b[0m\r\n"));
+        }
         Q_EMIT finished(static_cast<int>(code));
     }
 
@@ -454,6 +509,25 @@ private:
         }
         handle = nullptr;
     }
+
+    // Queued, like the reader's chunks, so it lands in order with them.
+    void debugLine(const QString &text) {
+        const QByteArray line =
+            QByteArrayLiteral("\x1b[2m") + text.toUtf8() + QByteArrayLiteral("\x1b[0m\r\n");
+        QPointer<WinPtySession> self(this);
+        QMetaObject::invokeMethod(
+            this,
+            [self, line] {
+                if (self) Q_EMIT self->dataReceived(line);
+            },
+            Qt::QueuedConnection);
+    }
+
+    QString debug_app_;
+    QString debug_cmdline_;
+    int debug_env_count_ = 0;
+    QElapsedTimer started_;
+    std::atomic<qint64> bytes_read_{0};
 
     ConPty hpc_ = nullptr;
     HANDLE in_write_ = nullptr;
