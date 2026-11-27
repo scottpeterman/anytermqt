@@ -335,6 +335,17 @@ private:
         STARTUPINFOEXW startup{};
         startup.StartupInfo.cb = sizeof(STARTUPINFOEXW);
         startup.lpAttributeList = attributes;
+        // Without this the child can take the PARENT's standard handles
+        // instead of the pseudoconsole's. Omega started from a cmd prompt
+        // carries that prompt's handles, and cmd.exe -- which reads stdin
+        // through them, where PowerShell opens the console directly -- read
+        // EOF from a handle nobody writes and exited 0 at once. Invalid
+        // handles here make the console layer hand out the pseudoconsole's.
+        // Same fix as WezTerm's portable-pty.
+        startup.StartupInfo.dwFlags |= STARTF_USESTDHANDLES;
+        startup.StartupInfo.hStdInput = INVALID_HANDLE_VALUE;
+        startup.StartupInfo.hStdOutput = INVALID_HANDLE_VALUE;
+        startup.StartupInfo.hStdError = INVALID_HANDLE_VALUE;
 
         std::vector<wchar_t> environment = build_environment(env);
 
