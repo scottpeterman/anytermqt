@@ -128,6 +128,55 @@ public:
     virtual std::string viewLineText(int y) const = 0;
     // Every history row, oldest first.
     virtual std::vector<std::string> historyLines() const = 0;
+
+    // --- mouse and focus reporting -----------------------------------------------
+    //
+    // Optional, and defaulted so a core that does not track the mouse modes
+    // needs no code: mouseTracking() stays false and the widget keeps the
+    // mouse for selection. The ghostty core implements all four; pyte does
+    // not parse DECSET 9/1000/1002/1003/1006 and leaves them at the defaults.
+
+    struct MouseEvent {
+        enum class Action { Press, Release, Motion };
+        Action action = Action::Press;
+        // 0 = no button (motion with nothing held), 1 left, 2 right,
+        // 3 middle, 4/5 wheel up/down, 6/7 wheel left/right.
+        int button = 0;
+        // Pixels from the top-left of the cell grid.
+        float x = 0.0f;
+        float y = 0.0f;
+        bool shift = false;
+        bool ctrl = false;
+        bool alt = false;
+        bool meta = false;
+        // Whether any button is held, for motion while dragging.
+        bool anyButtonPressed = false;
+    };
+
+    // Whether the application has turned on any mouse tracking mode
+    // (X10, normal, button-event or any-event).
+    virtual bool mouseTracking() const { return false; }
+
+    // The bytes to send the application for one mouse event, in whatever
+    // tracking mode and format it asked for; empty when the event is not
+    // reported (motion in a mode that only wants clicks, motion within the
+    // same cell). viewWidth/viewHeight are the pixel size of the area events
+    // are measured in; the grid starts at its top-left.
+    virtual std::string encodeMouse(const MouseEvent &event, int viewWidth,
+                                    int viewHeight) {
+        (void)event;
+        (void)viewWidth;
+        (void)viewHeight;
+        return {};
+    }
+
+    // Focus reporting (DECSET 1004): whether it is on, and the bytes for
+    // focus gained or lost.
+    virtual bool focusReporting() const { return false; }
+    virtual std::string encodeFocus(bool gained) {
+        (void)gained;
+        return {};
+    }
 };
 
 // The backend this build was configured with, sized cols x rows with the given

@@ -146,6 +146,8 @@ public:
     }
 
     ~GhosttyBackend() override {
+        ghostty_mouse_event_free(mouseEvent_);
+        ghostty_mouse_encoder_free(mouseEncoder_);
         if (anchor_ != nullptr) {
             ghostty_tracked_grid_ref_free(anchor_);
         }
@@ -330,6 +332,93 @@ public:
         return rowText(GHOSTTY_POINT_TAG_VIEWPORT, y, 0, cols_);
     }
 
+    // --- mouse and focus reporting --------------------------------------------
+    //
+    // All of it is the library's: it tracks DECSET 9/1000/1002/1003 and the
+    // 1005/1006/1015/1016 formats as the application sets them, and its
+    // encoder reads both from the terminal before every event. Nothing here
+    // keeps a second copy of that state to drift out of step.
+
+    bool mouseTracking() const override {
+        bool on = false;
+        ghostty_terminal_get(term_, GHOSTTY_TERMINAL_DATA_MOUSE_TRACKING, &on);
+        return on;
+    }
+
+    std::string encodeMouse(const MouseEvent &e, int viewWidth,
+                            int viewHeight) override {
+        if (!ensureMouse()) {
+            return {};
+        }
+        ghostty_mouse_encoder_set_from_terminal(mouseEncoder_, term_);
+
+        // The grid starts at the top-left of the view; whatever the view has
+        // beyond the last whole cell is padding, so a click there lands on
+        // the last row or column rather than one past it.
+        GhosttyMouseEncoderSize size = GHOSTTY_INIT_SIZED(GhosttyMouseEncoderSize);
+        const int gridW = cols_ * cellW_;
+        const int gridH = rows_ * cellH_;
+        size.screen_width = static_cast<uint32_t>(std::max(viewWidth, gridW));
+        size.screen_height = static_cast<uint32_t>(std::max(viewHeight, gridH));
+        size.cell_width = static_cast<uint32_t>(cellW_);
+        size.cell_height = static_cast<uint32_t>(cellH_);
+        size.padding_right = size.screen_width - static_cast<uint32_t>(gridW);
+        size.padding_bottom = size.screen_height - static_cast<uint32_t>(gridH);
+        ghostty_mouse_encoder_set(mouseEncoder_, GHOSTTY_MOUSE_ENCODER_OPT_SIZE, &size);
+
+        const bool anyPressed = e.anyButtonPressed;
+        ghostty_mouse_encoder_set(mouseEncoder_,
+                                  GHOSTTY_MOUSE_ENCODER_OPT_ANY_BUTTON_PRESSED,
+                                  &anyPressed);
+
+        GhosttyMouseAction action = GHOSTTY_MOUSE_ACTION_PRESS;
+        switch (e.action) {
+            case MouseEvent::Action::Press: action = GHOSTTY_MOUSE_ACTION_PRESS; break;
+            case MouseEvent::Action::Release: action = GHOSTTY_MOUSE_ACTION_RELEASE; break;
+            case MouseEvent::Action::Motion: action = GHOSTTY_MOUSE_ACTION_MOTION; break;
+        }
+        ghostty_mouse_event_set_action(mouseEvent_, action);
+        if (e.button >= 1 && e.button <= 11) {
+            ghostty_mouse_event_set_button(mouseEvent_,
+                                           static_cast<GhosttyMouseButton>(e.button));
+        } else {
+            ghostty_mouse_event_clear_button(mouseEvent_);
+        }
+        GhosttyMods mods = 0;
+        if (e.shift) mods |= GHOSTTY_MODS_SHIFT;
+        if (e.ctrl) mods |= GHOSTTY_MODS_CTRL;
+        if (e.alt) mods |= GHOSTTY_MODS_ALT;
+        if (e.meta) mods |= GHOSTTY_MODS_SUPER;
+        ghostty_mouse_event_set_mods(mouseEvent_, mods);
+
+        // Kept inside the grid: a drag that leaves the window still reports,
+        // pinned to the edge cell, which is what xterm does.
+        GhosttyMousePosition pos{};
+        pos.x = std::clamp(e.x, 0.0f, static_cast<float>(std::max(0, gridW - 1)));
+        pos.y = std::clamp(e.y, 0.0f, static_cast<float>(std::max(0, gridH - 1)));
+        ghostty_mouse_event_set_position(mouseEvent_, pos);
+
+        uint8_t buf[128];
+        size_t written = 0;
+        if (ghostty_mouse_encoder_encode(mouseEncoder_, mouseEvent_, buf, sizeof(buf),
+                                         &written) != GHOSTTY_SUCCESS) {
+            return {};
+        }
+        return std::string(reinterpret_cast<const char *>(buf), written);
+    }
+
+    bool focusReporting() const override { return modeValue(1004); }
+
+    std::string encodeFocus(bool gained) override {
+        uint8_t buf[8];
+        size_t written = 0;
+        if (ghostty_focus_encode(gained ? GHOSTTY_FOCUS_GAINED : GHOSTTY_FOCUS_LOST, buf,
+                                 sizeof(buf), &written) != GHOSTTY_SUCCESS) {
+            return {};
+        }
+        return std::string(reinterpret_cast<const char *>(buf), written);
+    }
+
     std::vector<std::string> historyLines() const override {
         const int held = heldHistory();
         std::vector<std::string> out;
@@ -423,6 +512,30 @@ private:
         s.tag = GHOSTTY_TERMINAL_SCROLL_VIEWPORT_DELTA;
         s.value.delta = delta;
         ghostty_terminal_scroll_viewport(term_, s);
+    }
+
+    // The encoder and its reusable event, made on the first mouse event so a
+    // terminal nothing ever clicks in allocates neither.
+    bool ensureMouse() {
+        if (mouseEncoder_ != nullptr) {
+            return true;
+        }
+        if (ghostty_mouse_encoder_new(nullptr, &mouseEncoder_) != GHOSTTY_SUCCESS) {
+            mouseEncoder_ = nullptr;
+            return false;
+        }
+        if (ghostty_mouse_event_new(nullptr, &mouseEvent_) != GHOSTTY_SUCCESS) {
+            ghostty_mouse_encoder_free(mouseEncoder_);
+            mouseEncoder_ = nullptr;
+            mouseEvent_ = nullptr;
+            return false;
+        }
+        // Motion within one cell is not reported -- xterm's behaviour, and
+        // what applications expect from button- and any-event tracking.
+        const bool trackLastCell = true;
+        ghostty_mouse_encoder_set(mouseEncoder_, GHOSTTY_MOUSE_ENCODER_OPT_TRACK_LAST_CELL,
+                                  &trackLastCell);
+        return true;
     }
 
     bool modeValue(int number) const {
@@ -619,7 +732,15 @@ private:
 
     Responder responder_;
     ModeHandler modeHandler_;
-    WatchedMode modes_[3] = {{1, false}, {25, false}, {2004, false}};
+    // 9/1000/1002/1003 are watched only so the widget hears when mouse
+    // tracking turns on or off (pointer shape, motion events); the encoder
+    // reads the modes from the terminal itself. 1004 likewise.
+    WatchedMode modes_[8] = {{1, false},    {25, false},   {2004, false},
+                             {9, false},    {1000, false}, {1002, false},
+                             {1003, false}, {1004, false}};
+
+    GhosttyMouseEncoder mouseEncoder_ = nullptr;
+    GhosttyMouseEvent mouseEvent_ = nullptr;
 
     // Viewport snapshot for painting; see PAINTING above.
     GhosttyRenderState render_ = nullptr;

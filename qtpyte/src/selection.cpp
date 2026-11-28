@@ -15,7 +15,9 @@
 #include <QApplication>
 #include <QClipboard>
 #include <QGuiApplication>
+#include <QContextMenuEvent>
 #include <QMouseEvent>
+#include <QWheelEvent>
 #include <QPainter>
 #include <QScrollBar>
 #include <QTimer>
@@ -149,9 +151,59 @@ void TerminalWidget::notifySelectionChanged() {
 }
 
 bool TerminalWidget::mouseReportingActive() const {
-    // See the header. The core does not parse DECSET 1000/1002/1006 yet, so
-    // nothing on the far end can be asking for the mouse.
-    return false;
+    return vt_->mouseTracking();
+}
+
+bool TerminalWidget::mouseReporting() const { return mouseReportingActive(); }
+
+// --- mouse reporting ---------------------------------------------------------
+
+int TerminalWidget::reportButton(Qt::MouseButton button) {
+    switch (button) {
+        case Qt::LeftButton: return 1;
+        case Qt::RightButton: return 2;
+        case Qt::MiddleButton: return 3;
+        default: return 0;  // back/forward and the rest: not reported
+    }
+}
+
+bool TerminalWidget::sendMouse(VtBackend::MouseEvent::Action action, int button,
+                               const QPointF &pos, Qt::KeyboardModifiers mods) {
+    VtBackend::MouseEvent e;
+    e.action = action;
+    e.button = button;
+    e.x = static_cast<float>(pos.x());
+    e.y = static_cast<float>(pos.y());
+    e.shift = mods.testFlag(Qt::ShiftModifier);
+    e.ctrl = mods.testFlag(Qt::ControlModifier);
+    e.alt = mods.testFlag(Qt::AltModifier);
+    e.meta = mods.testFlag(Qt::MetaModifier);
+    e.anyButtonPressed = report_buttons_ != 0;
+    const std::string bytes =
+        vt_->encodeMouse(e, viewport()->width(), viewport()->height());
+    if (bytes.empty()) {
+        return false;
+    }
+    Q_EMIT dataReady(QByteArray(bytes.data(), static_cast<int>(bytes.size())));
+    return true;
+}
+
+// Called when the application turns a tracking mode on or off. Motion with
+// no button held only reaches the widget with mouse tracking on, so it is on
+// exactly while something may want it; the encoder drops motion a mode does
+// not report. The pointer becomes an arrow, which is how a user can tell
+// clicks are going to the application and Shift is needed to select.
+void TerminalWidget::updateMouseMode() {
+    const bool reporting = mouseReportingActive();
+    viewport()->setMouseTracking(reporting);
+    if (reporting) {
+        viewport()->setCursor(Qt::ArrowCursor);
+    } else {
+        viewport()->setCursor(Qt::IBeamCursor);
+        report_buttons_ = 0;
+        wheel_accum_x_ = 0;
+        wheel_accum_y_ = 0;
+    }
 }
 
 // --- painting --------------------------------------------------------------
@@ -292,15 +344,23 @@ void TerminalWidget::extendFocusTo(const QPoint &pos) {
 // --- events ----------------------------------------------------------------
 
 void TerminalWidget::mousePressEvent(QMouseEvent *event) {
-    if (event->button() != Qt::LeftButton) {
-        QAbstractScrollArea::mousePressEvent(event);
+    // Shift is the override: when the far end is reading the mouse, an
+    // unmodified click belongs to it and a shifted one belongs to the user.
+    const bool forceSelect = event->modifiers().testFlag(Qt::ShiftModifier);
+    if (mouseReportingActive() && !forceSelect) {
+        const int button = reportButton(event->button());
+        if (button == 0) {
+            QAbstractScrollArea::mousePressEvent(event);
+            return;
+        }
+        report_buttons_ |= 1 << button;
+        sendMouse(VtBackend::MouseEvent::Action::Press, button, event->position(),
+                  event->modifiers());
+        event->accept();
         return;
     }
 
-    // Shift is the override: when the far end is reading the mouse, an
-    // unmodified drag belongs to it and a shifted one belongs to the user.
-    const bool forceSelect = event->modifiers().testFlag(Qt::ShiftModifier);
-    if (mouseReportingActive() && !forceSelect) {
+    if (event->button() != Qt::LeftButton) {
         QAbstractScrollArea::mousePressEvent(event);
         return;
     }
@@ -349,6 +409,25 @@ void TerminalWidget::mousePressEvent(QMouseEvent *event) {
 }
 
 void TerminalWidget::mouseMoveEvent(QMouseEvent *event) {
+    // A drag the application saw start stays the application's even if Shift
+    // is pressed partway through, so its release is never lost.
+    if (!selection_.dragging && mouseReportingActive() &&
+        (report_buttons_ != 0 || !event->modifiers().testFlag(Qt::ShiftModifier))) {
+        // The button a motion reports is the lowest one held (left before
+        // right before middle), or none.
+        int button = 0;
+        for (int b = 1; b <= 3; ++b) {
+            if (report_buttons_ & (1 << b)) {
+                button = b;
+                break;
+            }
+        }
+        sendMouse(VtBackend::MouseEvent::Action::Motion, button, event->position(),
+                  event->modifiers());
+        event->accept();
+        return;
+    }
+
     if (!selection_.dragging) {
         QAbstractScrollArea::mouseMoveEvent(event);
         return;
@@ -362,6 +441,22 @@ void TerminalWidget::mouseMoveEvent(QMouseEvent *event) {
 }
 
 void TerminalWidget::mouseReleaseEvent(QMouseEvent *event) {
+    // Reported if the application saw the press, whatever the modifiers are
+    // now; otherwise a reporting application gets unshifted releases only.
+    {
+        const int button = reportButton(event->button());
+        const bool sawPress = button != 0 && (report_buttons_ & (1 << button));
+        if (sawPress ||
+            (button != 0 && !selection_.dragging && mouseReportingActive() &&
+             !event->modifiers().testFlag(Qt::ShiftModifier))) {
+            report_buttons_ &= ~(1 << button);
+            sendMouse(VtBackend::MouseEvent::Action::Release, button,
+                      event->position(), event->modifiers());
+            event->accept();
+            return;
+        }
+    }
+
     if (event->button() == Qt::MiddleButton) {
         // X11's primary selection, which is not the clipboard and is pasted
         // by middle click by convention. Elsewhere the buffer does not exist
@@ -402,13 +497,22 @@ void TerminalWidget::mouseReleaseEvent(QMouseEvent *event) {
 }
 
 void TerminalWidget::mouseDoubleClickEvent(QMouseEvent *event) {
+    if (event->button() != Qt::LeftButton && mouseReportingActive() &&
+        !event->modifiers().testFlag(Qt::ShiftModifier)) {
+        mousePressEvent(event);  // right or middle double click: see below
+        return;
+    }
     if (event->button() != Qt::LeftButton) {
         QAbstractScrollArea::mouseDoubleClickEvent(event);
         return;
     }
     if (mouseReportingActive() &&
         !event->modifiers().testFlag(Qt::ShiftModifier)) {
-        QAbstractScrollArea::mouseDoubleClickEvent(event);
+        // Qt delivers the second press of a double click as this event and
+        // not as a press. The application counts its own clicks, so it gets
+        // an ordinary press; without this every double click in mc or vim
+        // arrives as one click and a stray release.
+        mousePressEvent(event);
         return;
     }
 
@@ -420,6 +524,50 @@ void TerminalWidget::mouseDoubleClickEvent(QMouseEvent *event) {
     pointToCell(event->position().toPoint(), line, col);
     selectWordAt(line, std::min(col, cols_ - 1));
     selection_.dragging = false;
+}
+
+// The wheel, while the application is reading the mouse: buttons 4/5 (and
+// 6/7 sideways), one press per notch. angleDelta is in eighths of a degree
+// and a notch is 120; a trackpad sends far smaller steps, so the remainder is
+// carried rather than rounded away. Shift keeps the wheel for scrollback.
+void TerminalWidget::wheelEvent(QWheelEvent *event) {
+    if (!mouseReportingActive() || event->modifiers().testFlag(Qt::ShiftModifier)) {
+        QAbstractScrollArea::wheelEvent(event);
+        return;
+    }
+    wheel_accum_y_ += event->angleDelta().y();
+    wheel_accum_x_ += event->angleDelta().x();
+    const auto emitNotches = [this, event](int &accum, int positive, int negative) {
+        while (accum >= 120) {
+            accum -= 120;
+            sendMouse(VtBackend::MouseEvent::Action::Press, positive, event->position(),
+                      event->modifiers());
+        }
+        while (accum <= -120) {
+            accum += 120;
+            sendMouse(VtBackend::MouseEvent::Action::Press, negative, event->position(),
+                      event->modifiers());
+        }
+    };
+    emitNotches(wheel_accum_y_, 4, 5);  // away from the user is up
+    emitNotches(wheel_accum_x_, 6, 7);  // Qt's positive x is leftward; 6 is left
+    event->accept();
+}
+
+// The context menu, while the application is reading the mouse: a right
+// click is the application's, so the menu needs Shift. Caught here because a
+// right click on the viewport is delivered through viewportEvent, which
+// raises the menu itself rather than through event().
+bool TerminalWidget::viewportEvent(QEvent *event) {
+    if (event->type() == QEvent::ContextMenu && mouseReportingActive()) {
+        auto *menu = static_cast<QContextMenuEvent *>(event);
+        if (!menu->modifiers().testFlag(Qt::ShiftModifier) &&
+            menu->reason() == QContextMenuEvent::Mouse) {
+            event->accept();
+            return true;
+        }
+    }
+    return QAbstractScrollArea::viewportEvent(event);
 }
 
 // --- keys ------------------------------------------------------------------

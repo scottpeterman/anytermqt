@@ -174,10 +174,25 @@ For a host application: `hasSelection()`, `selectedText()`, `setSelection()`,
 `selectAll()`, `clearSelection()`, `copySelection()`, a `selectionChanged(bool)`
 signal for enabling a Copy menu item, and `setSelectionColor()`.
 
-Mouse *reporting* — `DECSET 1000/1002/1006`, the modes a full-screen
-application uses to read the mouse itself — is not implemented yet. When it
-lands, an application gets the drag and Shift forces selection, which is
-xterm's convention.
+## Mouse reporting
+
+With the libghostty-vt core, an application that asks for the mouse gets it:
+`DECSET 9/1000/1002/1003` tracking in X10, UTF-8, SGR (`1006`), urxvt and
+SGR-pixel formats, clicks on all three buttons, drags, hover motion, and the
+wheel as buttons 4–7. htop, mc, tmux and vim with `mouse=a` work as they do in
+any other terminal. Focus reporting (`DECSET 1004`) is sent as well.
+
+Shift keeps the mouse for you while an application has it: Shift-drag selects,
+Shift-wheel scrolls the scrollback, Shift-right-click opens the host's context
+menu. The pointer is an arrow while the application is reading the mouse and
+an I-beam otherwise, so it is visible which one you are talking to.
+
+`mouseReporting()` tells a host which state it is in — for one that maps the
+wheel to arrow keys over full-screen applications, as Omega does, and needs to
+step aside when the application wants real wheel events instead.
+
+The pyte core does not track the mouse modes: with it, the mouse is always
+selection.
 
 ## Python API notes
 

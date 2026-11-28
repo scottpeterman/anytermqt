@@ -44,6 +44,7 @@ TerminalWidget::TerminalWidget(QWidget *parent)
     });
 
     setTerminalFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
+    updateMouseMode();  // I-beam until an application asks for the mouse
 }
 
 TerminalWidget::~TerminalWidget() = default;
@@ -169,6 +170,12 @@ void TerminalWidget::handleMode(int mode, bool set, bool private_mode) {
         case kModeBracketedPaste:
             bracketed_paste_ = set;
             break;
+        case 9:     // X10 mouse
+        case 1000:  // normal tracking
+        case 1002:  // button-event tracking
+        case 1003:  // any-event tracking
+            updateMouseMode();
+            break;
         default:
             break;  // observed, not acted on
     }
@@ -245,13 +252,27 @@ void TerminalWidget::keyPressEvent(QKeyEvent *event) {
     viewport()->update();
 }
 
+// Focus reporting (DECSET 1004): vim, tmux and friends ask to be told, to
+// re-check files or dim an inactive pane.
 void TerminalWidget::focusInEvent(QFocusEvent *event) {
     QAbstractScrollArea::focusInEvent(event);
+    if (vt_->focusReporting()) {
+        const std::string bytes = vt_->encodeFocus(true);
+        if (!bytes.empty()) {
+            Q_EMIT dataReady(QByteArray(bytes.data(), static_cast<int>(bytes.size())));
+        }
+    }
     viewport()->update();
 }
 
 void TerminalWidget::focusOutEvent(QFocusEvent *event) {
     QAbstractScrollArea::focusOutEvent(event);
+    if (vt_->focusReporting()) {
+        const std::string bytes = vt_->encodeFocus(false);
+        if (!bytes.empty()) {
+            Q_EMIT dataReady(QByteArray(bytes.data(), static_cast<int>(bytes.size())));
+        }
+    }
     viewport()->update();
 }
 

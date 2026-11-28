@@ -20,6 +20,7 @@
 
 class QTimer;
 class QMouseEvent;
+class QWheelEvent;
 
 namespace qtpyte {
 
@@ -122,6 +123,13 @@ public:
     void setSelectionColor(const QColor &color);
     QColor selectionColor() const { return selection_color_; }
 
+    // True while the application on the far end has asked for mouse events
+    // (DECSET 9/1000/1002/1003). Clicks, drags and the wheel then go to it;
+    // Shift held keeps them for selection and scrollback instead. A host
+    // that does its own thing with the wheel over a full-screen application
+    // should step aside while this is true.
+    bool mouseReporting() const;
+
     Palette terminalPalette() const { return palette_; }
     void setTerminalPalette(const Palette &p) {
         palette_ = p;
@@ -193,6 +201,8 @@ protected:
     void mouseMoveEvent(QMouseEvent *event) override;
     void mouseReleaseEvent(QMouseEvent *event) override;
     void mouseDoubleClickEvent(QMouseEvent *event) override;
+    void wheelEvent(QWheelEvent *event) override;
+    bool viewportEvent(QEvent *event) override;
     void focusInEvent(QFocusEvent *event) override;
     void focusOutEvent(QFocusEvent *event) override;
     void scrollContentsBy(int dx, int dy) override;
@@ -220,13 +230,25 @@ private:
     void selectLineAt(int line);
     void notifySelectionChanged();
 
-    // Whether the application on the far end has asked for mouse events.
-    // Always false today -- the core does not implement DECSET 1000/1002/1006
-    // yet. It exists so the mouse handlers ask the question now: when
-    // reporting does land, an application gets the drag and Shift forces
-    // selection, which is xterm's convention and what every full-screen
-    // application expects.
+    // Whether the application on the far end has asked for mouse events: the
+    // core's answer (the ghostty core tracks the modes; pyte never does).
+    // When it has, the application gets clicks, drags and the wheel, and
+    // Shift forces selection -- xterm's convention and what every
+    // full-screen application expects.
     bool mouseReportingActive() const;
+
+    // Mouse reporting. Defined in selection.cpp beside the handlers that use
+    // them. sendMouse returns whether anything was sent.
+    bool sendMouse(VtBackend::MouseEvent::Action action, int button,
+                   const QPointF &pos, Qt::KeyboardModifiers mods);
+    static int reportButton(Qt::MouseButton button);
+    void updateMouseMode();
+    // Buttons held while reporting, as 1 << reportButton(). Tracked here
+    // rather than read from Qt so a release the far end saw a press for is
+    // always reported, even if the press began before reporting turned on.
+    int report_buttons_ = 0;
+    int wheel_accum_x_ = 0;
+    int wheel_accum_y_ = 0;
 
     // Owns the emulator. Never null; created in the constructor.
     std::unique_ptr<VtBackend> vt_;
