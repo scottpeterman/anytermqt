@@ -176,6 +176,32 @@ void TerminalWidget::handleMode(int mode, bool set, bool private_mode) {
 
 // --- input ------------------------------------------------------------------
 
+// Alt-letter belongs to the program in the terminal while it has focus: Alt-F
+// is "menu" in edit, "forward word" in readline and emacs, a hotkey in mc and
+// btop. Without this the host window's mnemonics take it first -- Qt offers
+// every key to the shortcut map before keyPressEvent, and "&File" is a
+// shortcut -- so the application's menu opens and the program never sees the
+// key. Accepting the override hands it to keyPressEvent instead, which sends
+// it as ESC-prefixed, the way every terminal does.
+//
+// Only Alt without Ctrl: Ctrl-Alt is AltGr on Windows keyboards and also
+// where a host application keeps its own bindings. And only keys the encoder
+// would send, so an Alt chord the terminal has no use for still reaches the
+// host.
+bool TerminalWidget::event(QEvent *event) {
+    if (event->type() == QEvent::ShortcutOverride) {
+        auto *key = static_cast<QKeyEvent *>(event);
+        const Qt::KeyboardModifiers mods = key->modifiers();
+        if ((mods & Qt::AltModifier) &&
+            !(mods & (Qt::ControlModifier | Qt::MetaModifier)) &&
+            !encode_key(key, key_modes_).empty()) {
+            event->accept();
+            return true;
+        }
+    }
+    return QAbstractScrollArea::event(event);
+}
+
 void TerminalWidget::keyPressEvent(QKeyEvent *event) {
     // Scrollback navigation is the widget's, not the child's -- but only when
     // the child is not a full-screen application, which wants Shift-PageUp
