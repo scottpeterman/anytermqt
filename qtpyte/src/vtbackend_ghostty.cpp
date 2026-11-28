@@ -123,6 +123,15 @@ public:
         ghostty_terminal_set(term_, GHOSTTY_TERMINAL_OPT_USERDATA, this);
         ghostty_terminal_set(term_, GHOSTTY_TERMINAL_OPT_WRITE_PTY,
                              reinterpret_cast<const void *>(&GhosttyBackend::onWritePty));
+        // Kitty graphics off. The library would store images (10 MB by
+        // default) that this widget never draws, and answer a=q queries as
+        // if it could -- so a program would send pictures into a terminal
+        // that shows blank cells. Zero disables the protocol: the sequences
+        // are consumed and nothing is stored or acknowledged, which is what
+        // the pyte backend does and what makes icat and friends fall back.
+        const uint64_t noImages = 0;
+        ghostty_terminal_set(term_, GHOSTTY_TERMINAL_OPT_KITTY_IMAGE_STORAGE_LIMIT,
+                             &noImages);
         if (ghostty_render_state_new(nullptr, &render_) != GHOSTTY_SUCCESS ||
             ghostty_render_state_row_iterator_new(nullptr, &rowIter_) != GHOSTTY_SUCCESS ||
             ghostty_render_state_row_cells_new(nullptr, &rowCells_) != GHOSTTY_SUCCESS) {

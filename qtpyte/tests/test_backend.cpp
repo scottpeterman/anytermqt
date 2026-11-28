@@ -68,6 +68,7 @@ private slots:
     void device_status_report_is_answered();
     void a_wrapped_row_copies_without_a_newline();
     void a_wide_glyph_takes_two_columns_and_copies_once();
+    void kitty_graphics_queries_go_unanswered();
 };
 
 void BackendTest::names_its_backend() {
@@ -255,6 +256,20 @@ void BackendTest::a_wide_glyph_takes_two_columns_and_copies_once() {
     // Columns: a=0 b=1 中=2,3 c=4 d=5. Columns 2..5 exclusive is the glyph and c.
     term.setSelection(line, 2, line, 5);
     QCOMPARE(term.selectedText(), QStringLiteral("中" "c"));
+}
+
+// Neither backend draws images, so neither may claim to. A kitty-capable
+// terminal answers a=q with "OK"; a program that sees that sends pictures
+// that would land as blank cells. Silence makes icat and friends fall back.
+void BackendTest::kitty_graphics_queries_go_unanswered() {
+    TerminalWidget term;
+    QSignalSpy spy(&term, &TerminalWidget::dataReady);
+    term.feed(QByteArray("\x1b_Gi=31,s=1,v=1,a=q,t=d,f=24;AAAA\x1b\\"));
+    // A device status report after it, so the test proves the stream is
+    // still being answered rather than passing on a stalled parser.
+    term.feed(QByteArray("\x1b[6n"));
+    QCOMPARE(spy.count(), 1);
+    QVERIFY(spy.at(0).at(0).toByteArray().endsWith('R'));
 }
 
 QTEST_MAIN(BackendTest)
