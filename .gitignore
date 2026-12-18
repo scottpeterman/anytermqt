@@ -54,3 +54,12 @@ compile_commands.json
 *creator.user*
 
 *_qmlcache.qrc
+
+# Packaging (scripts/bundle-*, scripts/build-ghostty-vt.*). The *build-* glob
+# above would otherwise swallow the ghostty build scripts themselves.
+!scripts/build-ghostty-vt.sh
+!scripts/build-ghostty-vt.bat
+.ghostty-src/
+.linuxdeploy/
+AppDir/
+squashfs-root/
