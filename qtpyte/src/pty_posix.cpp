@@ -188,9 +188,9 @@ long Pty::write(const char *buf, unsigned long len) {
             continue;
         }
         if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
-            // The child is not draining. Keystrokes are small and the kernel
-            // buffer is not; if this ever blocks in practice it means paste,
-            // and that wants a write queue rather than a spin here.
+            // The kernel buffer is full: the child is not draining. Report
+            // what was taken; UnixPtySession queues the rest and finishes it
+            // when the fd is writable again, so nothing is spun on here.
             break;
         }
         break;
