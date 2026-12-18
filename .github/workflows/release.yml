@@ -48,6 +48,7 @@ on:
       - "scripts/wheel.*"
       - "scripts/env.*"
       - "scripts/_wheelcheck.py"
+      - "scripts/_macsdk.sh"
       - "pyproject.toml"
       - "bindings/CMakeLists.txt"
       - "qtpyte/CMakeLists.txt"

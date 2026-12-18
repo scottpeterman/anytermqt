@@ -19,6 +19,8 @@
 #   --build-dir <dir>   default build-mac
 #   --dmg               also write the dmg
 #   --sign <identity>   codesign with this identity; default ad-hoc
+#   --sdk <path>        macOS SDK to build against; default: the newest one
+#                       this machine's linker can link against (_macsdk.sh)
 #
 # arm64 only. Qt comes from CMAKE_PREFIX_PATH or qmake6/qmake on PATH, and
 # macdeployqt from that same Qt -- a Homebrew macdeployqt over an aqtinstall
@@ -32,16 +34,18 @@ cd "${ROOT}"
 
 BUILD_DIR="build-mac"
 SIGN_ID=""
+SDK=""
 MAKE_DMG=0
 GHOSTTY="${QTPYTE_GHOSTTY_PREFIX:-}"
 
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --sign) SIGN_ID="$2"; shift 2 ;;
+        --sdk) SDK="$2"; shift 2 ;;
         --dmg) MAKE_DMG=1; shift ;;
         --build-dir) BUILD_DIR="$2"; shift 2 ;;
         --ghostty) GHOSTTY="$2"; shift 2 ;;
-        -h|--help) sed -n '3,28p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
+        -h|--help) sed -n '3,30p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
         *) echo "unknown option: $1" >&2; exit 2 ;;
     esac
 done
@@ -51,6 +55,12 @@ say() { echo "==> $*"; }
 
 [[ "$(uname -s)" == "Darwin" ]] || die "macOS only; see bundle-appimage.sh"
 export MACOSX_DEPLOYMENT_TARGET="${MACOSX_DEPLOYMENT_TARGET:-13.0}"
+
+# The SDK, chosen by linking rather than by xcrun's default: Command Line
+# Tools can carry an SDK newer than their linker (27.0 beside 26.5), and then
+# CMake's compiler check dies with "ld: tapi error: malformed file".
+. "${ROOT}/scripts/_macsdk.sh"
+pick_macos_sdk arm64 "${SDK}" || die "no usable macOS SDK (pass --sdk <path>)"
 
 VERSION="$(sed -n 's/^version = "\([^"]*\)".*/\1/p' pyproject.toml | head -1)"
 [[ -n "${VERSION}" ]] || die "could not read the version out of pyproject.toml"
@@ -77,6 +87,7 @@ rm -rf "${BUILD_DIR}"
 cmake -S . -B "${BUILD_DIR}" -G Ninja \
       -DCMAKE_BUILD_TYPE=Release \
       -DCMAKE_OSX_ARCHITECTURES=arm64 \
+      -DCMAKE_OSX_SYSROOT="${SDKROOT}" \
       -DBUILD_WIDGET=ON -DBUILD_BINDINGS=OFF \
       -DQTPYTE_BUILD_APP=ON -DQTPYTE_BUILD_TESTS=OFF \
       -DPYTE_BUILD_TESTS=OFF -DPYTE_BUILD_TOOLS=OFF \
