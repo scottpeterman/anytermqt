@@ -184,6 +184,19 @@ if [[ "${MAKE_DMG}" -eq 1 ]]; then
     DMG="dist/qtpyte-term-${VERSION}-arm64.dmg"
     say "writing ${DMG}"
     rm -f "${DMG}"
-    hdiutil create -volname "qtpyte-term ${VERSION}" -srcfolder "${APP}" -ov -format UDZO "${DMG}"
+    # hdiutil intermittently fails "Resource busy" on a freshly built bundle,
+    # most often on CI runners where a scanner still has it open. Retried
+    # rather than slept on: it usually clears within a few seconds.
+    made=0
+    for attempt in 1 2 3 4 5; do
+        if hdiutil create -volname "qtpyte-term ${VERSION}" -srcfolder "${APP}" -ov -format UDZO "${DMG}"; then
+            made=1
+            break
+        fi
+        say "hdiutil failed (attempt ${attempt}/5); retrying"
+        rm -f "${DMG}"
+        sleep $((attempt * 5))
+    done
+    [[ "${made}" -eq 1 ]] || die "hdiutil create failed 5 times"
     ls -lh "${DMG}"
 fi
