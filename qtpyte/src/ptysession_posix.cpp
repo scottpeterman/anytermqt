@@ -69,22 +69,45 @@ public:
         }
 
         reported_finished_ = false;
+        pending_.clear();
         notifier_ = std::make_unique<QSocketNotifier>(pty_.fd(),
                                                       QSocketNotifier::Read,
                                                       this);
         connect(notifier_.get(), &QSocketNotifier::activated,
                 this, &UnixPtySession::readFromPty);
+        // Off until a write leaves something queued: an always-on write
+        // notifier fires continuously on a pty that can take data.
+        writeNotifier_ = std::make_unique<QSocketNotifier>(pty_.fd(),
+                                                           QSocketNotifier::Write,
+                                                           this);
+        writeNotifier_->setEnabled(false);
+        connect(writeNotifier_.get(), &QSocketNotifier::activated,
+                this, &UnixPtySession::flushPending);
         return true;
     }
 
     bool running() const override { return pty_.running(); }
     QString error() const override { return QString::fromStdString(pty_.error()); }
 
+    // The master fd is non-blocking, and the kernel's tty input buffer is
+    // small -- about 1 KB on macOS. A paste larger than what the child drains
+    // in one go (vim in insert mode, a shell redrawing per character) used to
+    // stop at EAGAIN and drop the rest. Whatever the kernel does not take now
+    // is queued, in order, and written when the fd reports writable again.
     void write(const QByteArray &data) override {
-        if (data.isEmpty()) {
+        if (data.isEmpty() || reported_finished_) {
             return;
         }
-        pty_.write(data.constData(), static_cast<unsigned long>(data.size()));
+        if (!pending_.isEmpty()) {
+            pending_.append(data);  // behind what is already waiting
+            return;
+        }
+        const long n = pty_.write(data.constData(), static_cast<unsigned long>(data.size()));
+        const int taken = n > 0 ? static_cast<int>(n) : 0;
+        if (taken < data.size()) {
+            pending_ = data.mid(taken);
+            writeNotifier_->setEnabled(true);
+        }
     }
 
     void resize(int cols, int rows) override { pty_.resize(cols, rows); }
@@ -95,6 +118,21 @@ public:
     }
 
 private:
+    void flushPending() {
+        if (pending_.isEmpty() || reported_finished_) {
+            pending_.clear();
+            writeNotifier_->setEnabled(false);
+            return;
+        }
+        const long n = pty_.write(pending_.constData(), static_cast<unsigned long>(pending_.size()));
+        if (n > 0) {
+            pending_.remove(0, static_cast<int>(n));
+        }
+        if (pending_.isEmpty()) {
+            writeNotifier_->setEnabled(false);
+        }
+    }
+
     void readFromPty() {
         std::vector<char> buf(kReadChunk);
         bool ended = false;
@@ -128,6 +166,12 @@ private:
         if (notifier_) {
             notifier_->setEnabled(false);
         }
+        // Nothing left to deliver it to; a write notifier on a closed pty
+        // would otherwise fire for ever.
+        pending_.clear();
+        if (writeNotifier_) {
+            writeNotifier_->setEnabled(false);
+        }
         int status = 0;
         pty_.reap(&status);
         Q_EMIT finished(normalise_status(status));
@@ -135,6 +179,8 @@ private:
 
     Pty pty_;
     std::unique_ptr<QSocketNotifier> notifier_;
+    std::unique_ptr<QSocketNotifier> writeNotifier_;
+    QByteArray pending_;  // accepted from the widget, not yet taken by the kernel
     bool reported_finished_ = false;
 };
 
