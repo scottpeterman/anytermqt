@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=qtpyte-term
+Comment=Terminal built on the anytermqt widget
+Exec=qtpyte-term
+Icon=qtpyte-term
+Terminal=false
+Categories=System;TerminalEmulator;

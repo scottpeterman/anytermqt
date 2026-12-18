@@ -110,6 +110,24 @@ endif()
 if(QTPYTE_BUILD_APP)
     add_executable(qtpyte-term app/main.cpp)
     target_link_libraries(qtpyte-term PRIVATE qtpyte_core)
+
+    # Release packaging (scripts/bundle-*). Off for development so the binary
+    # keeps its console on Windows -- qCritical() from a failed spawn is the
+    # first thing you want to see -- and stays a plain executable on macOS.
+    # On, Windows gets the GUI subsystem (no console window behind the
+    # terminal when started from Explorer; Qt6::Core links the WinMain entry
+    # point for WIN32_EXECUTABLE targets) and macOS gets qtpyte-term.app,
+    # which macdeployqt needs.
+    option(QTPYTE_APP_PACKAGE "Build qtpyte-term for release packaging" OFF)
+    if(QTPYTE_APP_PACKAGE)
+        set_target_properties(qtpyte-term PROPERTIES
+            WIN32_EXECUTABLE ON
+            MACOSX_BUNDLE ON
+            MACOSX_BUNDLE_BUNDLE_NAME "qtpyte-term"
+            MACOSX_BUNDLE_GUI_IDENTIFIER "com.scottpeterman.qtpyte-term"
+            MACOSX_BUNDLE_BUNDLE_VERSION "${QTPYTE_APP_VERSION}"
+            MACOSX_BUNDLE_SHORT_VERSION_STRING "${QTPYTE_APP_VERSION}")
+    endif()
 endif()
 
 if(QTPYTE_BUILD_TESTS)
