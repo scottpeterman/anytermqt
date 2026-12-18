@@ -19,7 +19,7 @@ Not on PyPI yet; until it is, point pip at the release and it picks the right
 wheel for your platform:
 
 ```sh
-pip install anytermqt --find-links https://github.com/scottpeterman/anytermqt/releases/expanded_assets/v0.2.3
+pip install anytermqt --find-links https://github.com/scottpeterman/anytermqt/releases/expanded_assets/v0.2.4
 ```
 
 | Platform | Wheel |
@@ -130,7 +130,7 @@ connect dialog, then a live session, with no C++ involved:
 ![btop running over the paramiko session](https://raw.githubusercontent.com/scottpeterman/anytermqt/main/screenshots/ssh-example-terminal.png)
 
 ```sh
-pip install anytermqt paramiko --find-links https://github.com/scottpeterman/anytermqt/releases/expanded_assets/v0.2.3
+pip install anytermqt paramiko --find-links https://github.com/scottpeterman/anytermqt/releases/expanded_assets/v0.2.4
 python examples/ssh_terminal.py
 ```
 
