@@ -49,6 +49,16 @@ fi
 command -v c++ >/dev/null 2>&1 || command -v g++ >/dev/null 2>&1 \
     || env_die "no C++ compiler on PATH." || return 1
 
+# macOS: an SDK the linker can actually link against, exported as SDKROOT so
+# CMake (CMAKE_OSX_SYSROOT) and scikit-build-core's CMake both use it. Without
+# this, Command Line Tools carrying an SDK newer than their linker -- 27.0 next
+# to 26.5 -- fail every build at CMake's compiler check with "ld: tapi error:
+# malformed file". See _macsdk.sh. Set QTPYTE_MACOS_SDK to force one.
+if [ "$PLATFORM" = macos ]; then
+    . "$REPO_ROOT/scripts/_macsdk.sh"
+    pick_macos_sdk || { env_die "no usable macOS SDK."; return 1; }
+fi
+
 # --- 2. which Qt ---------------------------------------------------------------
 #
 # In order: an explicit QT_DIR, a qmake on PATH, Homebrew. The last is macOS
