@@ -110,6 +110,11 @@ endif()
 if(QTPYTE_BUILD_APP)
     add_executable(qtpyte-term app/main.cpp)
     target_link_libraries(qtpyte-term PRIVATE qtpyte_core)
+    # Shown in Help -> About. Empty for development builds; the bundle
+    # scripts pass the pyproject.toml version.
+    set(QTPYTE_APP_VERSION "" CACHE STRING "Version string for qtpyte-term's About box")
+    target_compile_definitions(qtpyte-term PRIVATE
+        "QTPYTE_APP_VERSION=\"${QTPYTE_APP_VERSION}\"")
 
     # Release packaging (scripts/bundle-*). Off for development so the binary
     # keeps its console on Windows -- qCritical() from a failed spawn is the
