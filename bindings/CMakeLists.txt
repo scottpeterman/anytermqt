@@ -198,9 +198,9 @@ add_custom_command(
         ${CMAKE_SOURCE_DIR}/qtpyte/include/qtpyte/selection.h
         ${CMAKE_SOURCE_DIR}/qtpyte/include/qtpyte/palette.h
         ${CMAKE_SOURCE_DIR}/qtpyte/include/qtpyte/ptysession.h
+        ${CMAKE_SOURCE_DIR}/qtpyte/include/qtpyte/vtbackend.h
+        ${CMAKE_SOURCE_DIR}/qtpyte/include/qtpyte/keymap.h
         ${CMAKE_SOURCE_DIR}/pyte/include/pyte/cell.h
-        ${CMAKE_SOURCE_DIR}/pyte/include/pyte/screen.h
-        ${CMAKE_SOURCE_DIR}/pyte/include/pyte/stream.h
 )
 # --- installation -------------------------------------------------------------
 #
