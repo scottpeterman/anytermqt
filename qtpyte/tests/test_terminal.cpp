@@ -147,6 +147,7 @@ private slots:
     void alternate_screen_leaves_scrollback_alone();
     void colours_reach_the_pixels();
     void child_exit_is_reported();
+    void child_exit_is_reported_when_the_pty_closes_first();
     void keymap_sends_what_a_terminal_sends();
     void keymap_follows_cursor_key_mode();
     void glyphs_land_on_the_cell_grid();
@@ -220,6 +221,25 @@ void TerminalTest::child_exit_is_reported() {
     // The exit code, not the raw waitpid status: PtySession normalises it so
     // the signal carries the same meaning on every platform.
     QCOMPARE(spy.at(0).at(0).toInt(), 3);
+}
+
+// A child that closes the terminal and only then exits: the pty reaches its
+// end while the process is still there. Reaping once at that moment found
+// nothing, and finished() carried 0 whatever the exit code was.
+void TerminalTest::child_exit_is_reported_when_the_pty_closes_first() {
+#if defined(Q_OS_WIN)
+    QSKIP("POSIX: ConPTY reports the exit from the process handle");
+#else
+    PtySession *session = PtySession::create();
+    QSignalSpy spy(session, &PtySession::finished);
+    QVERIFY(session->start(QStringLiteral("/bin/sh"),
+                           {QStringLiteral("-c"),
+                            QStringLiteral("exec >&- 2>&- <&-; sleep 0.5; exit 3")},
+                           {}, 80, 24));
+    QVERIFY(waitFor([&] { return spy.count() > 0; }));
+    QCOMPARE(spy.at(0).at(0).toInt(), 3);
+    delete session;
+#endif
 }
 
 // --- scrollback ------------------------------------------------------------
