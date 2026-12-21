@@ -7,6 +7,7 @@
 #include "qtpyte/ptysession.h"
 
 #include <QSocketNotifier>
+#include <QTimer>
 
 #include <sys/wait.h>
 
@@ -172,10 +173,31 @@ private:
         if (writeNotifier_) {
             writeNotifier_->setEnabled(false);
         }
-        int status = 0;
-        pty_.reap(&status);
-        Q_EMIT finished(normalise_status(status));
+        // The pty can reach its end before the process is gone: it closed
+        // the terminal and is still exiting, or still running. Reaping once
+        // with WNOHANG then finds nothing, and every exit was reported as 0.
+        // Poll until it is reaped; after kReapGiveUpMs it is reported as -1.
+        reapAttempts_ = 0;
+        tryReap();
     }
+
+    static constexpr int kReapPollMs = 10;
+    static constexpr int kReapGiveUpMs = 10000;
+
+    void tryReap() {
+        int status = 0;
+        if (pty_.reap(&status)) {
+            Q_EMIT finished(normalise_status(status));
+            return;
+        }
+        if (++reapAttempts_ * kReapPollMs >= kReapGiveUpMs) {
+            Q_EMIT finished(-1);
+            return;
+        }
+        QTimer::singleShot(kReapPollMs, this, [this] { tryReap(); });
+    }
+
+    int reapAttempts_ = 0;
 
     Pty pty_;
     std::unique_ptr<QSocketNotifier> notifier_;
