@@ -361,7 +361,13 @@ void Screen::insert_characters(int n) {
     if (line == nullptr) {
         return;
     }
-    n = std::max(n, 1);
+    // After a character in the last column cursor_x_ is cols_, the wrap still
+    // pending: nothing is at or right of the cursor, and begin() + cursor_x_
+    // is past the row. Left alone there, as reference pyte does.
+    if (cursor_x_ >= cols_) {
+        return;
+    }
+    n = std::min(std::max(n, 1), cols_ - cursor_x_);
     const Cell b = blank();
     for (int i = 0; i < n; ++i) {
         line->pop_back();
@@ -376,7 +382,13 @@ void Screen::delete_characters(int n) {
     if (line == nullptr) {
         return;
     }
-    n = std::max(n, 1);
+    // After a character in the last column cursor_x_ is cols_, the wrap still
+    // pending: nothing is at or right of the cursor, and begin() + cursor_x_
+    // is past the row. Left alone there, as reference pyte does.
+    if (cursor_x_ >= cols_) {
+        return;
+    }
+    n = std::min(std::max(n, 1), cols_ - cursor_x_);
     const Cell b = blank();
     for (int i = 0; i < n; ++i) {
         line->erase(line->begin() + cursor_x_);

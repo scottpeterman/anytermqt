@@ -148,6 +148,34 @@ TEST_CASE("insert_characters pushes the tail right") {
     CHECK(row(s, 0) == "ab  cdef");
 }
 
+// The cursor sits one past the last column while a wrap is pending. Both of
+// these indexed the row there, writing outside it.
+TEST_CASE("inserting and deleting characters with a wrap pending leaves the row alone") {
+    Screen s(8, 2);
+    write(s, "abcdefgh");
+    REQUIRE(s.cursor_x() == 8);
+    SUBCASE("insert") { s.insert_characters(1); }
+    SUBCASE("insert many") { s.insert_characters(500); }
+    SUBCASE("delete") { s.delete_characters(1); }
+    SUBCASE("delete many") { s.delete_characters(500); }
+    CHECK(row(s, 0) == "abcdefgh");
+    // The wrap is still pending.
+    write(s, "i");
+    CHECK(row(s, 0) == "abcdefgh");
+    CHECK(row(s, 1) == "i");
+}
+
+TEST_CASE("insert and delete counts past the end of the row stop there") {
+    Screen s(8, 1);
+    write(s, "abcdefgh");
+    s.cursor_to_column(3);
+    SUBCASE("insert") { s.insert_characters(2000000000); }
+    SUBCASE("delete") { s.delete_characters(2000000000); }
+    CHECK(row(s, 0) == "ab");
+    write(s, "z");
+    CHECK(row(s, 0) == "abz");
+}
+
 TEST_CASE("margins confine scrolling") {
     Screen s(6, 4);
     s.set_margins(2, 3);
